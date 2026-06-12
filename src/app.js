@@ -10,13 +10,43 @@ const uid = prefix => `${prefix}-${Date.now()}-${Math.random().toString(36).slic
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;" })[c]);
 const clone = value => JSON.parse(JSON.stringify(value));
 let stored = {}; try { stored = JSON.parse(localStorage.getItem("wedding-planner-v2") || "{}"); } catch {}
+const planParam = new URLSearchParams(location.search).get("plan");
+const planId = /^[a-f0-9-]{32,64}$/i.test(planParam||"") ? planParam : localStorage.getItem("wedding-planner-plan-id") || crypto.randomUUID();
+localStorage.setItem("wedding-planner-plan-id", planId);
+if(planParam!==planId){const url=new URL(location.href);url.searchParams.set("plan",planId);history.replaceState(null,"",url);}
 let state = {
   active:"Dashboard", modal:null, venueDetail:null, venueQuery:"", venueFit:"All", venueModel:"All",
   assumptions:{ ...source.assumptions, ...(stored.assumptions || {}) },
   venueEdits:stored.venueEdits || {}, manualVenues:stored.manualVenues || [],
-  planning:{ ...clone(defaults), ...(stored.planning || {}) }
+  planning:{ ...clone(defaults), ...(stored.planning || {}) },
+  syncStatus:"Connecting to cloud", lastCloudSave:null
 };
-const save = () => localStorage.setItem("wedding-planner-v2", JSON.stringify({ assumptions:state.assumptions, venueEdits:state.venueEdits, manualVenues:state.manualVenues, planning:state.planning }));
+const persistedState = () => ({ assumptions:state.assumptions, venueEdits:state.venueEdits, manualVenues:state.manualVenues, planning:state.planning });
+let cloudReady=false, cloudTimer=null;
+const save = () => {
+  localStorage.setItem("wedding-planner-v2", JSON.stringify(persistedState()));
+  if(cloudReady){state.syncStatus="Saving to cloud";clearTimeout(cloudTimer);cloudTimer=setTimeout(saveCloud,450);}
+};
+async function saveCloud(){
+  try{
+    const response=await fetch(`/api/planner-state/${planId}`,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({state:persistedState()})});
+    if(!response.ok)throw new Error("Cloud save failed");
+    const result=await response.json();state.syncStatus="Saved to cloud";state.lastCloudSave=result.updated_at;
+  }catch{state.syncStatus="Saved locally; cloud unavailable";}
+  if(state.active==="Settings")render();
+}
+async function initializeCloud(){
+  try{
+    const response=await fetch(`/api/planner-state/${planId}`);
+    if(response.ok){
+      const remote=await response.json(), data=remote.state||{};
+      state.assumptions={...source.assumptions,...(data.assumptions||{})};state.venueEdits=data.venueEdits||{};state.manualVenues=data.manualVenues||[];state.planning={...clone(defaults),...(data.planning||{})};
+      localStorage.setItem("wedding-planner-v2",JSON.stringify(persistedState()));state.lastCloudSave=remote.updated_at;
+    } else if(response.status===404) await saveCloud();
+    else throw new Error("Cloud load failed");
+    state.syncStatus="Saved to cloud";cloudReady=true;render();
+  }catch{state.syncStatus="Using local storage; cloud unavailable";cloudReady=true;render();}
+}
 const nav = ["Dashboard","Budget","Tasks","Venues","Vendors","Guests","Seating","Schedule","Notes","Imports","Settings"];
 const icons = {Dashboard:"D",Budget:"B",Tasks:"T",Venues:"V",Vendors:"P",Guests:"G",Seating:"S",Schedule:"L",Notes:"N",Settings:"C"};
 const fields = {
@@ -111,7 +141,7 @@ function importsView(){
 function seatingView(){const guests=state.planning.guests;return `${kpis([["Tables",state.planning.tables.length,"in the current plan"],["Total seats",state.planning.tables.reduce((s,x)=>s+Number(x.seats||0),0),"available"],["Guests seated",guests.filter(x=>x.table).length,"assigned"],["Unassigned",guests.filter(x=>x.rsvp==="Attending"&&!x.table).length,"attending guests"]])}<div class="table-grid">${state.planning.tables.map(t=>`<section class="seating-table"><div class="section-head"><div><p class="eyebrow">${t.seats} seats</p><h2>${esc(t.name)}</h2></div><button class="text-button" data-edit="table:${t.id}">Edit</button></div><div class="seat-list">${guests.filter(g=>g.table===t.name).map(g=>`<span>${esc(g.name)}</span>`).join("")||`<p class="muted">Assign guests to this table from the guest list.</p>`}</div></section>`).join("")}</div>`;}
 function scheduleView(){return `<section class="timeline">${state.planning.schedule.sort((a,b)=>a.time.localeCompare(b.time)).map(x=>`<button data-edit="schedule:${x.id}"><time>${esc(x.time)}</time><div><strong>${esc(x.title)}</strong><span>${esc(x.owner)} · ${esc(x.location)}</span></div></button>`).join("")}</section>`;}
 function notesView(){return `<div class="notes-grid">${state.planning.notes.map(x=>`<button class="note-card" data-edit="note:${x.id}"><p class="eyebrow">${esc(x.category)}</p><h2>${esc(x.title)}</h2><p>${esc(x.body)}</p><small>Updated ${esc(x.updated||"recently")}</small></button>`).join("")}</div>`;}
-function settingsView(){const w=state.planning.wedding;return `<section class="panel settings-panel"><div class="section-head"><div><p class="eyebrow">Wedding foundation</p><h2>${esc(w.couple)}</h2></div><button class="secondary" data-edit-settings>Edit wedding</button></div><dl><dt>Wedding date</dt><dd>${dateText(w.date)}</dd><dt>Overall budget</dt><dd>${money.format(w.overallBudget)}</dd><dt>Guest goal</dt><dd>${w.guestGoal}</dd><dt>Planning location</dt><dd>${esc(w.location)}</dd></dl></section><section class="panel danger-panel"><p class="eyebrow">Local data</p><h2>Reset the planning workspace</h2><p class="muted">This clears manually entered planning data and restores the starter plan. Original spreadsheet venue research remains available.</p><button class="secondary" data-reset-all>Reset workspace</button></section>`;}
+function settingsView(){const w=state.planning.wedding,syncLink=`${location.origin}${location.pathname}?plan=${planId}`;return `<section class="panel settings-panel"><div class="section-head"><div><p class="eyebrow">Wedding foundation</p><h2>${esc(w.couple)}</h2></div><button class="secondary" data-edit-settings>Edit wedding</button></div><dl><dt>Wedding date</dt><dd>${dateText(w.date)}</dd><dt>Overall budget</dt><dd>${money.format(w.overallBudget)}</dd><dt>Guest goal</dt><dd>${w.guestGoal}</dd><dt>Planning location</dt><dd>${esc(w.location)}</dd></dl></section><section class="panel settings-panel sync-panel"><div class="section-head"><div><p class="eyebrow">Netlify Database</p><h2>Cloud synchronization</h2></div><span class="sync-status">${esc(state.syncStatus)}</span></div><p class="muted">Open this private link in another browser to use the same wedding plan. Anyone with the link can view and edit the plan.</p><div class="sync-link"><input readonly value="${esc(syncLink)}"><button class="secondary" data-copy-sync>Copy sync link</button></div>${state.lastCloudSave?`<p class="muted">Last cloud save: ${new Date(state.lastCloudSave).toLocaleString()}</p>`:""}</section><section class="panel danger-panel"><p class="eyebrow">Cloud and local data</p><h2>Reset the planning workspace</h2><p class="muted">This clears manually entered planning data and restores the starter plan across synced browsers. Original spreadsheet venue research remains available.</p><button class="secondary" data-reset-all>Reset workspace</button></section>`;}
 function opt(x,selected){return `<option ${x===selected?"selected":""}>${esc(x)}</option>`;}
 
 function formMarkup(type,item={}) {
@@ -165,6 +195,7 @@ function bind(){
   document.querySelectorAll("[data-delete]").forEach(x=>x.onclick=()=>deleteItem(...x.dataset.delete.split(":")));
   document.querySelectorAll("[data-edit-settings]").forEach(x=>x.onclick=()=>{state.modal={type:"settings"};render();});
   document.querySelector("[data-reset-all]")?.addEventListener("click",()=>{state.planning=clone(defaults);state.manualVenues=[];state.venueEdits={};state.assumptions={...source.assumptions};save();render();});
+  document.querySelector("[data-copy-sync]")?.addEventListener("click",async e=>{await navigator.clipboard.writeText(document.querySelector(".sync-link input").value);e.target.textContent="Copied";});
   document.querySelectorAll("[data-import-start]").forEach(x=>x.onclick=()=>{const input=document.querySelector("[data-file]");input.dataset.importType=x.dataset.importStart;input.click();});
   document.querySelector("[data-file]")?.addEventListener("change",e=>parseSpreadsheet(e.target.files[0],e.target.dataset.importType||"venue"));
   document.querySelectorAll("[data-template]").forEach(x=>x.onclick=()=>downloadTemplate(x.dataset.template));
@@ -229,3 +260,4 @@ function downloadTemplate(type){
   const wb=XLSX.utils.book_new(), ws=XLSX.utils.json_to_sheet(rows);XLSX.utils.book_append_sheet(wb,ws,type==="venue"?"Venue Import Template":"Guest Import Template");XLSX.writeFile(wb,type==="venue"?"venue_import_template.xlsx":"guest_list_import_template.xlsx");
 }
 render();
+initializeCloud();

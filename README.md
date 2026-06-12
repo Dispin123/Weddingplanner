@@ -18,7 +18,8 @@ A full interactive wedding planning and budgeting workspace that preserves the o
 - Venue offering checklists for bar service, suites, spaces, included essentials, accessibility, and rain plans
 - Add, edit, and delete venue research manually
 - Add, edit, and delete records throughout every planning module
-- Saves the complete plan locally in the browser
+- Saves the complete plan to Netlify Database with local browser storage as an offline fallback
+- Private cloud sync links load the same wedding plan across browsers and devices
 - Responsive desktop and mobile layouts without a build step
 
 Serve this folder with any local static web server and open `index.html`.

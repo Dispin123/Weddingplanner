@@ -18,6 +18,7 @@
 - Venue list totals and fit ratings recalculate from the detailed cost model and current guest count.
 - Venue favorite controls remain visible on mobile, favorites can be filtered, and every venue detail drawer includes a confirmed delete action.
 - Venue imports update matching names and guest imports update by email or name plus household.
+- Netlify Database persistence uses a private plan ID, automatically migrates existing local data, and retains local storage as an offline fallback.
 - Manual venue entry and generic add/edit/delete workflows use consistent modal patterns.
 - Copy and default records are grounded in the Middleborough wedding plan and original venue assumptions.
 
